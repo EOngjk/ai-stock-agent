@@ -1,21 +1,21 @@
 # Real-Time AI Stock Data Analyst
 
-An interactive **Equity Research & Financial Data Analytics Agent** built with **LangChain**, **Google Gemini**, **Pydantic v2**, **yfinance**, **SQLite**, **Plotly**, and **Streamlit**.
+An interactive **Equity Research & Financial Data Analytics Agent** built with **LangChain**, **Google Gemini**, **Pydantic v2**, **yfinance**, **SQLite / SQLAlchemy**, **SQLGlot**, **Plotly**, and **Streamlit**.
 
-Ask plain-English financial questions—from price performance and Free Cash Flow quality to Wall Street consensus targets, EPS surprises, and latest news catalysts—and get **AST-validated read-only SQL**, **executive summaries**, **interactive Plotly charts**, and **downloadable tables** backed by live Yahoo Finance data.
+Ask plain-English financial questions—from price trends and Free Cash Flow quality to Wall Street consensus targets, EPS surprises, bank-specific metrics (`P/B`, `ROE`), and latest news catalysts—and get **AST-validated read-only SQL**, **executive summaries**, **interactive Plotly visualizations**, and **downloadable CSV tables** backed by live Yahoo Finance data.
 
 ---
 
 ## Key Capabilities (8 Financial Analysis Pillars)
 
-1. **Price Performance & Trends:** YTD/MTD returns, moving averages, volume spikes, relative performance vs. `SPY`.
-2. **Risk & Volatility:** Daily return swings, high-low range volatility, single-day drops, drawdowns.
-3. **Profitability & Growth (Income Statement):** Quarterly revenue growth (QoQ/YoY), gross/operating/net margins, EPS trends.
-4. **Financial Health & Cash Flow Quality (Balance Sheet + Cash Flow):** Free Cash Flow (FCF), FCF margin, Operating Cash Flow vs. Net Income, Debt-to-Equity, Cash vs. Total Debt.
+1. **Price Performance & Trends:** YTD/MTD returns, 20-day moving averages, volume spikes, relative performance vs. `SPY`.
+2. **Risk & Volatility:** Daily return swings, intraday high-low range volatility, single-day max drops.
+3. **Profitability & Growth (Income Statement):** Quarterly revenue growth, gross/operating/net margins, EPS trends.
+4. **Financial Health & Cash Flow Quality (Balance Sheet + Cash Flow):** Free Cash Flow (FCF) margin, Operating Cash Flow vs. Net Income, Debt-to-Equity, Return on Equity (`ROE` for banks).
 5. **Valuation Multiples & Peer Benchmarking:** Trailing P/E, Forward P/E, EV/EBITDA, P/S, P/B, and sector-level averages.
 6. **Wall Street Consensus & Earnings Surprises:** Implied upside/downside to consensus price targets, analyst recommendations, and historical EPS beat/miss (`surprise_pct`).
 7. **Dividends & Income:** Trailing 12-month dividends per share and estimated dividend yield.
-8. **Live News & Catalysts:** Latest Yahoo Finance headlines and summaries for hybrid quantitative + news analysis.
+8. **Live News & Catalysts:** Latest Yahoo Finance headlines and summaries (`ticker.get_news`) for hybrid quantitative + news analysis.
 
 ---
 
@@ -23,43 +23,41 @@ Ask plain-English financial questions—from price performance and Free Cash Flo
 
 ```mermaid
 flowchart LR
-    YF["yfinance Live API"] -->|Normalize & Upsert| DL["src/data_loader.py"]
+    YF["yfinance Live API"] -->|Validate & Upsert| DL["data_loader.py"]
     DL --> DB[("SQLite (6 Tables)")]
-    UI["Streamlit Dashboard (app.py)"] -->|Question + Chat History| ENG["LangChain Engine (src/analyst_engine.py)"]
-    DB -->|DDL Schema| ENG
-    ENG -->|Pydantic SQLQueryPlan| VAL["sqlglot AST Guardrail (src/sql_validator.py)"]
+    UI["Streamlit Dashboard (app.py)"] -->|Question + Chat History| ENG["analyst_engine.py\n(LangChain LCEL + Layered SKILL.md)"]
+    DB -->|Live DDL + Synced Tickers| ENG
+    ENG -->|Pydantic SQLQueryPlan| VAL["sql_validator.py\n(sqlglot AST + LIMIT 500)"]
     VAL -->|Retry <= 2 on error| ENG
     VAL -->|Safe SQL| EXEC["Read-Only SQLAlchemy (?mode=ro)"]
-    EXEC -->|DataFrame| INS["Gemini Insight + ChartSpec"]
-    INS --> VIZ["Plotly Renderer (src/charts.py)"]
+    EXEC -->|DataFrame| INS["Gemini InsightAndChart\n(Pydantic v2 Structured Output)"]
+    INS --> VIZ["charts.py (Plotly Express)"]
     VIZ --> UI
 ```
 
-### Relational Database Schema (6 Tables)
-- `companies` — Sector, market cap, valuation multiples, and Wall Street consensus targets.
-- `daily_prices` — Daily OHLCV prices and trading volume.
-- `quarterly_financials` — Unified 3-statement metrics (Income Statement, Balance Sheet, Cash Flow).
-- `earnings_surprises` — Historical EPS estimates vs. actuals and surprise percentages.
-- `dividends` — Ex-dividend dates and payout amounts.
-- `company_news` — Latest Yahoo Finance headlines, summaries, publisher, and URLs.
+### Engineering Highlights
+- **Layered `SKILL.md` Architecture:** Decouples always-loaded business semantics & guardrails (`skills/base_context/SKILL.md` — raw dollar units, `SPY` ETF quirk, `JPM`/`GS` bank accounting rules) from task-specific skills (`skills/sql_analyst/SKILL.md` and `skills/insight_and_chart/SKILL.md`).
+- **Defense-in-Depth SQL Security:** Combines `sqlglot` AST parsing (blocks mutating/stacked queries while avoiding regex false positives on text columns like `company_news`) with strict SQLite read-only URI execution (`?mode=ro&uri=true`) and automatic `LIMIT 500`.
+- **Pydantic v2 Structured Outputs:** Every LLM call uses `.with_structured_output(...)` (`SQLQueryPlan`, `InsightAndChart`, `ChartSpec`) for reliable SQL extraction and automated Plotly chart selection.
+- **Self-Correction Retry Loop:** Captures validation or SQLite runtime errors and feeds them back to Gemini for up to 2 automatic repairs.
 
 ---
 
-## Tech Stack
-- **LLM & Orchestration:** LangChain (`langchain-core`, `langchain-community`, `langchain-google-genai`), Google Gemini (`gemini-2.5-flash`)
-- **Structured Outputs & Validation:** Pydantic v2 (`with_structured_output`), `sqlglot` AST SQL validator
-- **Live Market Data & Storage:** `yfinance`, SQLAlchemy, SQLite (read-only query execution via `?mode=ro`)
-- **Analytics & UI:** Pandas, Plotly Express, Streamlit
-- **Testing & Evaluation:** `pytest`, custom Text-to-SQL accuracy benchmark (`eval/benchmark.py`)
+## Evaluation & Verification Results
+
+- **SQL Guardrail Unit Tests (`uv run pytest -v`):** `12/12` passed (covers valid `SELECT`/CTEs, `LIMIT` injection, regex false-positive string literals, stacked queries, and DDL/DML injection attempts).
+- **12-Question Multi-Pillar Text-to-SQL Benchmark (`uv run python eval/benchmark.py`):**
+  - **Execution Success (non-empty):** `12/12` (**100.0%**)
+  - **First-Pass Accuracy:** `12/12` (**100.0%**)
+  - **Average SQL Generation + Execution Latency:** `7.8s` (`7779 ms`)
 
 ---
 
-## Quick Start
+## Quick Start (`uv`)
 
-### 1. Create a Python 3.12 Virtual Environment & Install Dependencies
+### 1. Sync Dependencies (Python 3.12+)
 ```powershell
-uv venv --python 3.12 --clear .venv
-uv pip install -r requirements.txt --python .venv\Scripts\python.exe
+uv sync
 ```
 
 ### 2. Configure Your Free Gemini API Key
@@ -69,46 +67,57 @@ GOOGLE_API_KEY=your_gemini_api_key_here
 GEMINI_MODEL=gemini-2.5-flash
 ```
 
-### 3. Sync Initial Market Data *(Coming in Step 2)*
+### 3. Pull Live Watchlist Data (`yfinance` → SQLite)
 ```powershell
-.venv\Scripts\python.exe -m src.data_loader
+uv run python -m ai_stock_analyst.data_loader
 ```
 
-### 4. Launch the Streamlit Dashboard *(Coming in Step 5)*
+### 4. Launch the Streamlit Dashboard
 ```powershell
-.venv\Scripts\streamlit.exe run app.py
+uv run streamlit run app.py
+```
+
+### 5. Run Tests & Benchmark
+```powershell
+uv run pytest -v
+uv run python eval/benchmark.py
 ```
 
 ---
 
-## Project Structure (Planned)
+## Project Structure
 ```text
 ai-stock-analyst/
-├── app.py                     # Streamlit interactive dashboard
-├── IMPLEMENTATION_PLAN.md     # Detailed technical design & co-building plan
-├── requirements.txt           # Python dependencies
-├── .env.example               # Environment variable template
+├── app.py                              # Streamlit interactive dashboard
+├── IMPLEMENTATION_PLAN.md              # Technical design & scope plan
+├── pyproject.toml                      # uv project metadata & dependencies
+├── uv.lock                             # Reproducible lockfile
+├── .env.example                        # Environment variable template
 ├── data/
-│   └── market_analytics.db    # Local 6-table SQLite database (gitignored)
-├── src/
-│   ├── schemas.py             # Pydantic v2 models (ingestion + LLM outputs)
-│   ├── data_loader.py         # Live yfinance API fetcher & SQLite upserter
-│   ├── sql_validator.py       # sqlglot AST read-only SQL guardrail
-│   ├── analyst_engine.py      # LangChain LCEL chains + self-correction retry loop
-│   └── charts.py              # Plotly Express chart renderer
+│   └── market_analytics.db             # Local 6-table SQLite database (gitignored)
+├── src/ai_stock_analyst/
+│   ├── schemas.py                      # Pydantic v2 models (ingestion + LLM outputs)
+│   ├── data_loader.py                  # Live yfinance API fetcher & SQLite upserter
+│   ├── sql_validator.py                # sqlglot AST read-only SQL guardrail
+│   ├── analyst_engine.py               # LangChain LCEL chains + self-correction retry loop
+│   ├── charts.py                       # Plotly Express chart renderer
+│   └── skills/
+│       ├── base_context/SKILL.md       # Always-loaded identity, guardrails & data dictionary
+│       ├── sql_analyst/SKILL.md        # SQLite rules, KPI formulas & few-shot examples
+│       └── insight_and_chart/SKILL.md  # Executive summary & Plotly ChartSpec rules
 ├── tests/
-│   └── test_sql_validator.py  # Unit tests for SQL security guardrails
+│   └── test_sql_validator.py           # 12 unit tests for SQL security guardrails
 └── eval/
-    └── benchmark.py           # 15-question Text-to-SQL accuracy & latency benchmark
+    └── benchmark.py                    # 12-question Text-to-SQL accuracy & latency benchmark
 ```
 
 ---
 
 ## Build Status
-- [x] **Step 0:** Scope, 6-table Equity Research schema & architecture finalized (`IMPLEMENTATION_PLAN.md`)
-- [ ] **Step 1:** Python 3.12 `.venv`, dependencies, and `.env` setup
-- [ ] **Step 2:** `src/schemas.py` & `src/data_loader.py` (live `yfinance` ingestion)
-- [ ] **Step 3:** `src/sql_validator.py` & `tests/test_sql_validator.py`
-- [ ] **Step 4:** `src/analyst_engine.py` (LangChain + Gemini + retry loop)
-- [ ] **Step 5:** `src/charts.py` & `app.py` (Streamlit UI + Plotly)
-- [ ] **Step 6:** `eval/benchmark.py` & final metrics in README
+- [x] **Step 0:** Scope, 6-table Equity Research schema & architecture finalized
+- [x] **Step 1:** Python 3.12 + `uv` environment & dependencies configured
+- [x] **Step 2:** `schemas.py` & `data_loader.py` (live `yfinance` ingestion + invalid ticker validation)
+- [x] **Step 3:** `sql_validator.py` (`sqlglot` AST guardrail) & 12 passing `pytest` unit tests
+- [x] **Step 4:** Layered `SKILL.md` prompts & `analyst_engine.py` (LangChain LCEL + Gemini + retry loop)
+- [x] **Step 5:** `charts.py` (Plotly Express) & `app.py` (Streamlit dashboard with live sync)
+- [x] **Step 6:** `eval/benchmark.py` (100% first-pass accuracy) & portfolio `README.md`

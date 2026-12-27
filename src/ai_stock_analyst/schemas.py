@@ -26,7 +26,7 @@ class ChartSpec(BaseModel):
     x_col: str | None = Field(default=None, description="Column name for the x-axis")
     y_col: str | None = Field(default=None, description="Column name for the y-axis")
     color_col: str | None = Field(default=None, description="Optional column for grouping/color (e.g. ticker or sector)")
-    title: str = Field(default=None, description="Title of the chart")
+    title: str = Field(default="", description="Title of the chart")
 
 class InsightAndChart(BaseModel):
     """
